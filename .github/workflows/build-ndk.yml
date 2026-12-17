@@ -25,12 +25,12 @@ jobs:
       - name: Get all beatsaber-hook versions
         id: get-hooks
         run: |
-          if [ "${{ runner.debug }}" = "1" ]; then
-            set -x
-          fi
-
-          # Get all beatsaber-hook versions past 5.0.0 because anything older has broken dependencies
-          mods="$(curl -s "https://qpackages.com/beatsaber-hook?limit=0" | jq -c '[.[] | select(.version > "5.1.0")]')"
+          # Keep the legacy jobs on QPM1. Hook 10 headers use QPM2's flat include layout.
+          legacy=$(curl -fsSL "https://qpackages.com/beatsaber-hook?limit=0" |
+            jq -c '[.[] | select(.version | test("^[5-9][.][0-9]+[.][0-9]+$")) | select(.version > "5.1.0") | {version, qpm2: false}]')
+          current=$(curl -fsSL "https://new.qpackages.com/beatsaber-hook?limit=0" |
+            jq -ce '[.[] | select(.version | test("^10[.][0-9]+[.][0-9]+$")) | {version, qpm2: true}] | select(length > 0)')
+          mods=$(jq -cn --argjson legacy "$legacy" --argjson current "$current" '$current + $legacy')
           echo "mods=$mods" | tee -a "$GITHUB_OUTPUT"
 
   build:
@@ -42,16 +42,17 @@ jobs:
       mods: ${{ needs.get-hooks.outputs.mods }}
 
     strategy:
+      fail-fast: false
       matrix:
         mods: ${{fromJson(needs.get-hooks.outputs.mods)}}
 
     runs-on: ubuntu-latest
     needs: get-hooks
-    continue-on-error: true
+    continue-on-error: ${{ !matrix.mods.qpm2 }}
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -110,15 +111,52 @@ jobs:
 
           echo "exists=false" | tee -a "$GITHUB_OUTPUT"
 
+      - name: Pin the generator to this Hook release
+        if: matrix.mods.qpm2 && (github.event_name == 'pull_request' || steps.tag_exists.outputs.exists == 'false')
+        env:
+          HOOK_VERSION: ${{ matrix.mods.version }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          jq --arg hook "=$HOOK_VERSION" --arg version "$VERSION" \
+            '.dependencies["beatsaber-hook"].versionRange = $hook | .version = $version' \
+            qpm2.json > qpm2.tmp
+          mv qpm2.tmp qpm2.json
+
+      - name: Setup QPM2
+        if: matrix.mods.qpm2 && (github.event_name == 'pull_request' || steps.tag_exists.outputs.exists == 'false')
+        uses: Fernthedev/qpm-action@v2
+        with:
+          workflow_token: ${{ secrets.GITHUB_TOKEN }}
+          restore: true
+          resolve_ndk: true
+          cache: true
+
+      - name: Generate, compile and package AutoHooks
+        if: matrix.mods.qpm2 && (github.event_name == 'pull_request' || steps.tag_exists.outputs.exists == 'false')
+        run: |
+          qpm2 s check
+          qpm2 qpkg --no-build autohooks.qpkg --offline
+
+      - name: Upload QPM2 artifacts
+        if: matrix.mods.qpm2 && (github.event_name == 'pull_request' || steps.tag_exists.outputs.exists == 'false')
+        uses: actions/upload-artifact@v7
+        with:
+          name: autohooks-${{ matrix.mods.version }}
+          if-no-files-found: error
+          path: |
+            shared/hooks.hpp
+            autohooks.qpkg
+
       - uses: seanmiddleditch/gha-setup-ninja@v3
-        if: steps.tag_exists.outputs.exists == 'false'
+        if: steps.tag_exists.outputs.exists == 'false' && !matrix.mods.qpm2
 
       - name: Make cache dir
+        if: steps.tag_exists.outputs.exists == 'false' && !matrix.mods.qpm2
         run: |
           mkdir -p /home/runner/.local/share/QPM-RS/cache
 
       - name: Setup qpm
-        if: steps.tag_exists.outputs.exists == 'false'
+        if: steps.tag_exists.outputs.exists == 'false' && !matrix.mods.qpm2
         uses: fernthedev/qpm-action@v1
         with:
           workflow_token: ${{ secrets.GITHUB_TOKEN }}
@@ -129,7 +167,7 @@ jobs:
           qpm_version: 'version@^1.5.11'
 
       - name: Add / Restore Dependencies
-        if: steps.tag_exists.outputs.exists == 'false'
+        if: steps.tag_exists.outputs.exists == 'false' && !matrix.mods.qpm2
         run: |
           ADDITIONAL_DATA='{"includeQmod": false, "private": true}'
           
@@ -179,18 +217,18 @@ jobs:
           qpm restore
 
       - name: Create Hooking
-        if: steps.tag_exists.outputs.exists == 'false'
+        if: steps.tag_exists.outputs.exists == 'false' && !matrix.mods.qpm2
         run: |
           qpm s make-hooking
           cat ./shared/hooks.hpp
 
       - name: Create Qmod
-        if: steps.tag_exists.outputs.exists == 'false'
+        if: steps.tag_exists.outputs.exists == 'false' && !matrix.mods.qpm2
         run: |
           qpm s qmod
 
       - name: Cleanup
-        if: steps.tag_exists.outputs.exists == 'false'
+        if: steps.tag_exists.outputs.exists == 'false' && !matrix.mods.qpm2
         run: |
           qpm s make-hooking
           qpm s qmod
@@ -204,22 +242,26 @@ jobs:
           qpm restore
 
       - name: Configure GitHub Bot User
-        if: steps.tag_exists.outputs.exists == 'false'
+        if: steps.tag_exists.outputs.exists == 'false' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         run: |
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config --global user.name "github-actions[bot]"
 
       - name: Commit changes
-        if: steps.tag_exists.outputs.exists == 'false'
+        if: steps.tag_exists.outputs.exists == 'false' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         run: |
-          git add -A qpm.json qpm.shared.json shared/hooks.hpp
+          if [[ "${{ matrix.mods.qpm2 }}" == "true" ]]; then
+            git add qpm2.json qpm2.shared.json shared/hooks.hpp
+          else
+            git add qpm.json qpm.shared.json shared/hooks.hpp
+          fi
           git commit -m "Build for beatsaber-hook v${{ matrix.mods.version }}"
           git tag "v${{ steps.version.outputs.version }}"
           git push origin "v${{ steps.version.outputs.version }}"
 
       - name: Upload build artifacts
-        if: steps.tag_exists.outputs.exists == 'false'
-        uses: actions/upload-artifact@v4
+        if: steps.tag_exists.outputs.exists == 'false' && !matrix.mods.qpm2
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.mods.version }}
           if-no-files-found: error
@@ -229,7 +271,7 @@ jobs:
 
       # Dispatch the publish workflow with our tag as the ref
       - name: Dispatch publish workflow
-        if: steps.tag_exists.outputs.exists == 'false'
+        if: steps.tag_exists.outputs.exists == 'false' && github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
         uses: actions/github-script@v7
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -252,7 +294,7 @@ jobs:
           path: "./artifacts"
 
       - name: Upload combined artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Combined
           path: |

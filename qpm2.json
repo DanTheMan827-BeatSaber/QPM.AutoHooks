@@ -1,0 +1,35 @@
+{
+  "configVersion": "2.0.0",
+  "id": "autohooks",
+  "version": "0.1.0",
+  "additionalData": {
+    "description": "Generate deferred hooks for beatsaber-hook",
+    "url": "https://github.com/DanTheMan827-BeatSaber/QPM.AutoHooks"
+  },
+  "workspace": {
+    "scripts": {
+      "make-hooking": [
+        "pwsh ./scripts/make-hooking.ps1 -inputFile ./extern/includes/beatsaber-hook/hooking.hpp"
+      ],
+      "build": [
+        "qpm2 s make-hooking"
+      ],
+      "check": [
+        "qpm2 s make-hooking",
+        "pwsh ./scripts/check.ps1"
+      ]
+    },
+    "ndk": "^30.0.16248370",
+    "toolchainOut": "toolchain.json",
+    "cmake": false
+  },
+  "dependencies": {
+    "beatsaber-hook": {
+      "versionRange": "=10.0.0",
+      "qmod": "required"
+    }
+  },
+  "devDependencies": {},
+  "dependenciesDirectory": "extern",
+  "sharedDirectory": "shared"
+}
