@@ -64,6 +64,9 @@ $fileContent = Get-Content -Path $inputFile -Raw
 
 # Match the pattern and extract to an array
 $matches = [regex]::Matches($fileContent, $pattern)
+if ($matches.Count -eq 0) {
+    throw "No MAKE_HOOK definitions found in $inputFile"
+}
 
 # Create an array to store the results
 $resultArray = @()
@@ -122,6 +125,13 @@ $modifiedArray += ReplaceMakeWithAuto -inputArray $resultArray -macroPrefix "INS
 $modifiedArray += ReplaceMakeWithAuto -inputArray $resultArray -modifier "_ORIG" -macroPrefix "INSTALL" -macroSuffix "_HOOK_ON_DLOPEN_WITH_AUTOLOGGER" -macroKeyword "DLOPEN"
 $modifiedArray += @("}")
 
+# Hook 10 accepts a direct address as the optional third argument to INSTALL_HOOK.
+$directInstall = if ($fileContent -match '(?m)^#define\s+INSTALL_HOOK\([^)]*\.\.\.') {
+    'INSTALL_HOOK'
+} else {
+    'INSTALL_HOOK_DIRECT'
+}
+
 # Write the output to the specified file
 $outputContent = @"
 /// @file $(Split-Path -Path $($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($outputFile)) -Leaf)
@@ -135,6 +145,8 @@ $outputContent = @"
 
 #pragma once
 #include "$($hookingIncludePath)"
+
+#include <vector>
 
 /// @brief This namespace is internal to the AutoHooks library and should not be used directly.
 /// Anything in this namespace is not part of the public API.  Use the macros provided.
@@ -232,7 +244,7 @@ namespace {
 #define MAKE_EARLY_DIRECT_HOOK_INSTALL_WITH_AUTOLOGGER(name_, addr_)                                                           \
     __attribute((constructor)) void Hook_##name_##_Auto_Register() {                                                           \
         ::__AutoHooksInternal__::DeferredHooks::addInstallFunc(::__AutoHooksInternal__::DeferredHooks::HookType::Early, []() { \
-            INSTALL_HOOK_DIRECT(::__AutoHooksInternal__::DeferredHooks::logger, name_, addr_);                                 \
+            $($directInstall)(::__AutoHooksInternal__::DeferredHooks::logger, name_, addr_);                                 \
         });                                                                                                                    \
     }
 
@@ -266,7 +278,7 @@ namespace {
 #define MAKE_EARLY_DIRECT_HOOK_INSTALL(logger_, name_, addr_)                                                                  \
     __attribute((constructor)) void Hook_##name_##_Auto_Register() {                                                           \
         ::__AutoHooksInternal__::DeferredHooks::addInstallFunc(::__AutoHooksInternal__::DeferredHooks::HookType::Early, []() { \
-            INSTALL_HOOK_DIRECT(logger_, name_, addr_);                                                                        \
+            $($directInstall)(logger_, name_, addr_);                                                                        \
         });                                                                                                                    \
     }
 
@@ -297,7 +309,7 @@ namespace {
 #define MAKE_LATE_DIRECT_HOOK_INSTALL_WITH_AUTOLOGGER(name_, addr_)                                                           \
     __attribute((constructor)) void Hook_##name_##_Auto_Register() {                                                          \
         ::__AutoHooksInternal__::DeferredHooks::addInstallFunc(::__AutoHooksInternal__::DeferredHooks::HookType::Late, []() { \
-            INSTALL_HOOK_DIRECT(::__AutoHooksInternal__::DeferredHooks::logger, name_, addr_);                                \
+            $($directInstall)(::__AutoHooksInternal__::DeferredHooks::logger, name_, addr_);                                \
         });                                                                                                                   \
     }
 
@@ -331,7 +343,7 @@ namespace {
 #define MAKE_LATE_DIRECT_HOOK_INSTALL(logger_, name_, addr_)                                                                  \
     __attribute((constructor)) void Hook_##name_##_Auto_Register() {                                                          \
         ::__AutoHooksInternal__::DeferredHooks::addInstallFunc(::__AutoHooksInternal__::DeferredHooks::HookType::Late, []() { \
-            INSTALL_HOOK_DIRECT(logger_, name_, addr_);                                                                       \
+            $($directInstall)(logger_, name_, addr_);                                                                       \
         });                                                                                                                   \
     }
 
@@ -352,7 +364,7 @@ namespace {
 /// @brief Macro to automatically install a direct hook on dlopen with a logger.
 #define INSTALL_DIRECT_HOOK_ON_DLOPEN_WITH_AUTOLOGGER(name_, addr_)                        \
     __attribute((constructor)) void Hook_##name_##_Dlopen_Direct_Install() {               \
-        INSTALL_HOOK_DIRECT(::__AutoHooksInternal__::DeferredHooks::logger, name_, addr_); \
+        $($directInstall)(::__AutoHooksInternal__::DeferredHooks::logger, name_, addr_); \
     }
 
 /// @brief Macro to automatically install an original hook on dlopen with a
@@ -378,7 +390,7 @@ namespace {
 /// @brief Macro to install a direct hook on dlopen with specified logger.
 #define INSTALL_DIRECT_HOOK_ON_DLOPEN(logger, name_, addr_)                  \
     __attribute((constructor)) void Hook_##name_##_Dlopen_Direct_Install() { \
-        INSTALL_HOOK_DIRECT(logger, name_, addr_);                           \
+        $($directInstall)(logger, name_, addr_);                           \
     }
 
 /// @brief Macro to install an original hook on dlopen with specified logger.

@@ -5,7 +5,7 @@ Auto Hooks is a header-only library designed to simplify the process of creating
 ```c++
 extern "C" __attribute__((visibility("default"))) void load() {
     // Initialize il2cpp functions
-    il2cpp_functions::Init();
+    i2c::functions::initialize();
 
     // install early hooks
     Logger.info("Installing {} early hook{}", EARLY_HOOK_COUNT, EARLY_HOOK_COUNT == 0 || EARLY_HOOK_COUNT > 1 ? "s" : "");
@@ -51,7 +51,18 @@ extern "C" __attribute__((visibility("default"))) void late_load() {
 - `LATE_HOOK_COUNT`
   - Returns the number of late hook installation functions that have been registered. This will be `0` after `INSTALL_LATE_HOOKS()` has been called.
 
-## QPM Scripts
+## QPM2 with beatsaber-hook 10
+
+Add `autohooks` to your QPM2 dependencies and include `<autohooks/hooks.hpp>`.
+Choose the AutoHooks release built for your exact beatsaber-hook version.
+The package is header-only and uses the consuming mod's `MOD_ID`.
+
+To build from source, run `qpm2 restore` and `qpm2 qpkg autohooks.qpkg`.
+Run `qpm2 ndk resolve` and `qpm2 s check` to compile the existing stub with
+NDK 30. The check is compile-only. The stub uses a null target and must never
+be loaded on a headset.
+
+## Legacy QPM1 scripts
 
 - `qpm s build` to build.
 - `qpm s clean` to build with a clean build path.
