@@ -1,7 +1,7 @@
 {
   "configVersion": "2.0.0",
   "id": "autohooks",
-  "version": "0.1.0",
+  "version": "0.1.2814749767106560",
   "additionalData": {
     "description": "Generate deferred hooks for beatsaber-hook",
     "url": "https://github.com/DanTheMan827-BeatSaber/QPM.AutoHooks"
